@@ -1,0 +1,54 @@
+# Démarrage : cp .env.example .env  (puis éditer les secrets)  &&  docker compose up -d --build
+# Ajout de l'antivirus : docker compose --profile av up -d   (et OR_CLAMAV_HOST=clamav dans .env)
+services:
+  db:
+    image: postgis/postgis:16-3.4
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: openrescue
+      POSTGRES_USER: openrescue
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?définir DB_PASSWORD dans .env}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./infra/sql/init.sql:/docker-entrypoint-initdb.d/00-init.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U openrescue"]
+      interval: 10s
+      retries: 5
+  backend:
+    build: ./backend
+    restart: unless-stopped
+    depends_on:
+      db: { condition: service_healthy }
+    environment:
+      OR_ENV: production
+      OR_DATABASE_URL: postgresql+psycopg2://openrescue:${DB_PASSWORD}@db:5432/openrescue
+      OR_SECRET_KEY: ${SECRET_KEY:?définir SECRET_KEY dans .env}
+      OR_REQUIRE_MFA_PRIVILEGED: ${REQUIRE_MFA_PRIVILEGED:-true}
+      OR_PUBLIC_BASE_URL: ${PUBLIC_BASE_URL:-http://localhost:8080}
+      OR_CORS_ORIGINS: ${PUBLIC_BASE_URL:-http://localhost:8080}
+      OR_UPLOAD_DIR: /data/uploads
+      OR_SMTP_HOST: ${SMTP_HOST:-}
+      OR_SMTP_PORT: ${SMTP_PORT:-587}
+      OR_SMTP_USER: ${SMTP_USER:-}
+      OR_SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+      OR_SMTP_FROM: ${SMTP_FROM:-openrescue@example.org}
+      OR_CLAMAV_HOST: ${CLAMAV_HOST:-}
+    volumes:
+      - uploads:/data/uploads
+    read_only: true
+    tmpfs: [/tmp]
+    security_opt: ["no-new-privileges:true"]
+  frontend:
+    build: ./frontend
+    restart: unless-stopped
+    depends_on: [backend]
+    ports:
+      - "8080:8080"
+  clamav:
+    image: clamav/clamav:stable
+    profiles: ["av"]
+    restart: unless-stopped
+volumes:
+  pgdata:
+  uploads:
